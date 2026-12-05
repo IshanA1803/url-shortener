@@ -58,9 +58,22 @@ func shortenHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
+func redirectHandler(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
+
+	longURL, ok := urlStore[code]
+	if !ok {
+		http.Error(w, "short URL not found", http.StatusNotFound)
+		return
+	}
+
+	http.Redirect(w, r, longURL, http.StatusFound)
+}
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /shorten", shortenHandler)
+	mux.HandleFunc("GET /{code}", redirectHandler)
 
 	fmt.Println("Server starting on http://localhost:8080")
 	log.Fatal(http.ListenAndServe(":8080", mux))
