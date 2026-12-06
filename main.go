@@ -7,9 +7,37 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
+	"sync"
 )
 
-var urlStore = make(map[string]string)
+type URLStore struct {
+	mu   sync.RWMutex
+	urls map[string]string
+}
+
+func NewURLStore() *URLStore {
+	return &URLStore{
+		urls: make(map[string]string),
+	}
+}
+
+func (s *URLStore) Save(code, longURL string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.urls[code] = longURL
+}
+
+func (s *URLStore) Get(code string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	longURL, ok := s.urls[code]
+	return longURL, ok
+}
+
+type Server struct {
+	store *URLStore
+}
 
 type shortenRequest struct {
 	URL string `json:"url"`
@@ -28,15 +56,23 @@ func generateCode() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func shortenHandler(w http.ResponseWriter, r *http.Request) {
+func isValidURL(rawURL string) bool {
+	u, err := url.ParseRequestURI(rawURL)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+func (srv *Server) shortenHandler(w http.ResponseWriter, r *http.Request) {
 	var req shortenRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
 
-	if req.URL == "" {
-		http.Error(w, "url is required", http.StatusBadRequest)
+	if !isValidURL(req.URL) {
+		http.Error(w, "invalid URL: must include http:// or https://", http.StatusBadRequest)
 		return
 	}
 
@@ -46,11 +82,11 @@ func shortenHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	urlStore[code] = req.URL
+	srv.store.Save(code, req.URL)
 
 	resp := shortenResponse{
 		ShortCode: code,
-		ShortURL:  "http://localhost:8080/" + code,
+		ShortURL:  "http://" + r.Host + "/" + code,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -58,10 +94,10 @@ func shortenHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-func redirectHandler(w http.ResponseWriter, r *http.Request) {
+func (srv *Server) redirectHandler(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("code")
 
-	longURL, ok := urlStore[code]
+	longURL, ok := srv.store.Get(code)
 	if !ok {
 		http.Error(w, "short URL not found", http.StatusNotFound)
 		return
@@ -71,9 +107,12 @@ func redirectHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	store := NewURLStore()
+	srv := &Server{store: store}
+
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /shorten", shortenHandler)
-	mux.HandleFunc("GET /{code}", redirectHandler)
+	mux.HandleFunc("POST /shorten", srv.shortenHandler)
+	mux.HandleFunc("GET /{code}", srv.redirectHandler)
 
 	fmt.Println("Server starting on http://localhost:8080")
 	log.Fatal(http.ListenAndServe(":8080", mux))
