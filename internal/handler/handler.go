@@ -1,42 +1,27 @@
-package main
+package handler
 
 import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
-	"log"
+	"errors"
 	"net/http"
 	"net/url"
-	"sync"
+
+	"url-shortener/internal/store"
 )
 
-type URLStore struct {
-	mu   sync.RWMutex
-	urls map[string]string
+type URLStore interface {
+	Save(code, longURL string) error
+	Get(code string) (string, error)
 }
 
-func NewURLStore() *URLStore {
-	return &URLStore{
-		urls: make(map[string]string),
-	}
+type Handler struct {
+	store URLStore
 }
 
-func (s *URLStore) Save(code, longURL string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.urls[code] = longURL
-}
-
-func (s *URLStore) Get(code string) (string, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	longURL, ok := s.urls[code]
-	return longURL, ok
-}
-
-type Server struct {
-	store *URLStore
+func New(s URLStore) *Handler {
+	return &Handler{store: s}
 }
 
 type shortenRequest struct {
@@ -64,7 +49,7 @@ func isValidURL(rawURL string) bool {
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
-func (srv *Server) shortenHandler(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Shorten(w http.ResponseWriter, r *http.Request) {
 	var req shortenRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
@@ -82,7 +67,10 @@ func (srv *Server) shortenHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	srv.store.Save(code, req.URL)
+	if err := h.store.Save(code, req.URL); err != nil {
+		http.Error(w, "could not save URL", http.StatusInternalServerError)
+		return
+	}
 
 	resp := shortenResponse{
 		ShortCode: code,
@@ -94,26 +82,18 @@ func (srv *Server) shortenHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-func (srv *Server) redirectHandler(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Redirect(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("code")
 
-	longURL, ok := srv.store.Get(code)
-	if !ok {
-		http.Error(w, "short URL not found", http.StatusNotFound)
+	longURL, err := h.store.Get(code)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.Error(w, "short URL not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
 	http.Redirect(w, r, longURL, http.StatusFound)
-}
-
-func main() {
-	store := NewURLStore()
-	srv := &Server{store: store}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /shorten", srv.shortenHandler)
-	mux.HandleFunc("GET /{code}", srv.redirectHandler)
-
-	fmt.Println("Server starting on http://localhost:8080")
-	log.Fatal(http.ListenAndServe(":8080", mux))
 }
