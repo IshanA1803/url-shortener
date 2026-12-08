@@ -10,7 +10,11 @@ import (
 )
 
 func main() {
-	s := store.NewMemoryStore()
+	s, err := store.NewFileStore("urls.json")
+	if err != nil {
+		log.Fatalf("could not initialize store: %v", err)
+	}
+
 	h := handler.New(s)
 
 	mux := http.NewServeMux()
