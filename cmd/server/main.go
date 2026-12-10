@@ -11,15 +11,26 @@ import (
 	"time"
 
 	"url-shortener/internal/handler"
+	"url-shortener/internal/middleware"
 	"url-shortener/internal/store"
 )
+
+func getEnv(key, fallback string) string {
+	if val := os.Getenv(key); val != "" {
+		return val
+	}
+	return fallback
+}
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
-	s, err := store.NewFileStore("urls.json")
+	port := getEnv("PORT", "8080")
+	storePath := getEnv("STORE_PATH", "urls.json")
+
+	s, err := store.NewFileStore(storePath)
 	if err != nil {
-		logger.Error("could not initialize store", "error", err)
+		logger.Error("could not initialize store", "path", storePath, "error", err)
 		os.Exit(1)
 	}
 
@@ -30,8 +41,8 @@ func main() {
 	mux.HandleFunc("GET /{code}", h.Redirect)
 
 	srv := &http.Server{
-		Addr:              ":8080",
-		Handler:           mux,
+		Addr:              ":" + port,
+		Handler:           middleware.Logging(logger, mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -40,7 +51,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("server starting", "addr", srv.Addr)
+		logger.Info("server starting", "addr", srv.Addr, "store_path", storePath)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
