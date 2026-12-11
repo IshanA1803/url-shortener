@@ -7,12 +7,13 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 
 	"url-shortener/internal/store"
 )
 
 type URLStore interface {
-	Save(code, longURL string) error
+	Save(code, longURL string, ttl time.Duration) error
 	Get(code string) (string, error)
 }
 
@@ -25,7 +26,8 @@ func New(s URLStore) *Handler {
 }
 
 type shortenRequest struct {
-	URL string `json:"url"`
+	URL        string `json:"url"`
+	TTLSeconds int    `json:"ttl_seconds"`
 }
 
 type shortenResponse struct {
@@ -61,13 +63,19 @@ func (h *Handler) Shorten(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.TTLSeconds < 0 {
+		http.Error(w, "ttl_seconds cannot be negative", http.StatusBadRequest)
+		return
+	}
+
 	code, err := generateCode()
 	if err != nil {
 		http.Error(w, "could not generate code", http.StatusInternalServerError)
 		return
 	}
 
-	if err := h.store.Save(code, req.URL); err != nil {
+	ttl := time.Duration(req.TTLSeconds) * time.Second
+	if err := h.store.Save(code, req.URL, ttl); err != nil {
 		http.Error(w, "could not save URL", http.StatusInternalServerError)
 		return
 	}

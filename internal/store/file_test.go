@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestFileStore_PersistsAcrossRestarts(t *testing.T) {
@@ -14,11 +15,10 @@ func TestFileStore_PersistsAcrossRestarts(t *testing.T) {
 		t.Fatalf("NewFileStore failed: %v", err)
 	}
 
-	if err := s1.Save("abc123", "https://go.dev"); err != nil {
+	if err := s1.Save("abc123", "https://go.dev", 0); err != nil {
 		t.Fatalf("Save failed: %v", err)
 	}
 
-	// Simulate a server restart by opening a new FileStore on the same file
 	s2, err := NewFileStore(path)
 	if err != nil {
 		t.Fatalf("reopening FileStore failed: %v", err)
@@ -35,5 +35,28 @@ func TestFileStore_PersistsAcrossRestarts(t *testing.T) {
 	_, err = s2.Get("missing")
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("got error %v, want %v", err, ErrNotFound)
+	}
+}
+
+func TestFileStore_DeleteExpired(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "urls.json")
+
+	s, err := NewFileStore(path)
+	if err != nil {
+		t.Fatalf("NewFileStore failed: %v", err)
+	}
+
+	if err := s.Save("shortlived", "https://go.dev", 20*time.Millisecond); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	time.Sleep(30 * time.Millisecond)
+
+	removed, err := s.DeleteExpired()
+	if err != nil {
+		t.Fatalf("DeleteExpired failed: %v", err)
+	}
+	if removed != 1 {
+		t.Errorf("got %d removed, want 1", removed)
 	}
 }

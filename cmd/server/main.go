@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,6 +21,28 @@ func getEnv(key, fallback string) string {
 		return val
 	}
 	return fallback
+}
+
+func startCleanupLoop(ctx context.Context, logger *slog.Logger, s *store.FileStore, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			logger.Info("cleanup worker stopped")
+			return
+		case <-ticker.C:
+			removed, err := s.DeleteExpired()
+			if err != nil {
+				logger.Error("cleanup failed", "error", err)
+				continue
+			}
+			if removed > 0 {
+				logger.Info("cleaned up expired URLs", "count", removed)
+			}
+		}
+	}
 }
 
 func main() {
@@ -49,6 +72,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		startCleanupLoop(ctx, logger, s, 10*time.Second)
+	}()
+
 	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("server starting", "addr", srv.Addr, "store_path", storePath)
@@ -73,5 +103,6 @@ func main() {
 		os.Exit(1)
 	}
 
+	wg.Wait()
 	logger.Info("server stopped cleanly")
 }

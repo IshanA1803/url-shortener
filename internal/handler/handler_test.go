@@ -36,6 +36,16 @@ func TestShorten(t *testing.T) {
 			body:       `{"url": ""}`,
 			wantStatus: http.StatusBadRequest,
 		},
+		{
+			name:       "valid URL with TTL",
+			body:       `{"url": "https://go.dev", "ttl_seconds": 60}`,
+			wantStatus: http.StatusCreated,
+		},
+		{
+			name:       "negative TTL",
+			body:       `{"url": "https://go.dev", "ttl_seconds": -5}`,
+			wantStatus: http.StatusBadRequest,
+		},
 	}
 
 	for _, tt := range tests {
@@ -67,7 +77,7 @@ func TestShorten(t *testing.T) {
 
 func TestRedirect(t *testing.T) {
 	s := store.NewMemoryStore()
-	_ = s.Save("abc123", "https://go.dev")
+	_ = s.Save("abc123", "https://go.dev", 0)
 
 	h := New(s)
 	mux := http.NewServeMux()

@@ -6,18 +6,19 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"time"
 )
 
 type FileStore struct {
 	mu   sync.RWMutex
 	path string
-	urls map[string]string
+	urls map[string]Record
 }
 
 func NewFileStore(path string) (*FileStore, error) {
 	fs := &FileStore{
 		path: path,
-		urls: make(map[string]string),
+		urls: make(map[string]Record),
 	}
 
 	data, err := os.ReadFile(path)
@@ -37,12 +38,20 @@ func NewFileStore(path string) (*FileStore, error) {
 	return fs, nil
 }
 
-func (s *FileStore) Save(code, longURL string) error {
+func (s *FileStore) Save(code, longURL string, ttl time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	var expiresAt time.Time
+	if ttl > 0 {
+		expiresAt = time.Now().Add(ttl)
+	}
+
 	prev, existed := s.urls[code]
-	s.urls[code] = longURL
+	s.urls[code] = Record{
+		URL:       longURL,
+		ExpiresAt: expiresAt,
+	}
 
 	if err := s.persist(); err != nil {
 		if existed {
@@ -60,11 +69,33 @@ func (s *FileStore) Get(code string) (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	longURL, ok := s.urls[code]
-	if !ok {
+	rec, ok := s.urls[code]
+	if !ok || rec.IsExpired(time.Now()) {
 		return "", ErrNotFound
 	}
-	return longURL, nil
+	return rec.URL, nil
+}
+
+func (s *FileStore) DeleteExpired() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now()
+	removed := 0
+	for code, rec := range s.urls {
+		if rec.IsExpired(now) {
+			delete(s.urls, code)
+			removed++
+		}
+	}
+
+	if removed > 0 {
+		if err := s.persist(); err != nil {
+			return 0, err
+		}
+	}
+
+	return removed, nil
 }
 
 func (s *FileStore) persist() error {

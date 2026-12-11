@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestMemoryStore_SaveAndGet(t *testing.T) {
 	s := NewMemoryStore()
 
-	if err := s.Save("abc123", "https://go.dev"); err != nil {
+	if err := s.Save("abc123", "https://go.dev", 0); err != nil {
 		t.Fatalf("expected no error on Save, got %v", err)
 	}
 
@@ -33,6 +34,28 @@ func TestMemoryStore_GetNotFound(t *testing.T) {
 	}
 }
 
+func TestMemoryStore_ExpirationAndCleanup(t *testing.T) {
+	s := NewMemoryStore()
+
+	if err := s.Save("temp", "https://go.dev", 20*time.Millisecond); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	time.Sleep(30 * time.Millisecond)
+
+	if _, err := s.Get("temp"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("expected ErrNotFound for expired URL, got %v", err)
+	}
+
+	removed, err := s.DeleteExpired()
+	if err != nil {
+		t.Fatalf("DeleteExpired failed: %v", err)
+	}
+	if removed != 1 {
+		t.Errorf("got %d removed, want 1", removed)
+	}
+}
+
 func TestMemoryStore_ConcurrentAccess(t *testing.T) {
 	s := NewMemoryStore()
 	var wg sync.WaitGroup
@@ -44,7 +67,7 @@ func TestMemoryStore_ConcurrentAccess(t *testing.T) {
 			code := fmt.Sprintf("code-%d", n)
 			url := fmt.Sprintf("https://example.com/%d", n)
 
-			if err := s.Save(code, url); err != nil {
+			if err := s.Save(code, url, 0); err != nil {
 				t.Errorf("Save failed: %v", err)
 			}
 			if _, err := s.Get(code); err != nil {
